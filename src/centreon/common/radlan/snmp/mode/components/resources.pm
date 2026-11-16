@@ -1,5 +1,5 @@
 #
-# Copyright 2024 Centreon (http://www.centreon.com/)
+# Copyright 2024-Present Centreon (http://www.centreon.com/)
 #
 # Centreon is a full-fledged industry-strength solution that meets
 # the needs in IT infrastructure and application monitoring for
@@ -25,14 +25,13 @@ use warnings;
 use Exporter;
 
 our $rl_envmon_state;
-our $oid_rlPhdUnitEnvParamMonitorAutoRecoveryEnable;
-our $oid_rlPhdUnitEnvParamEntry;
+our $radlan_default_oid_root;
 
 our @ISA = qw(Exporter);
 our @EXPORT_OK = qw(
     $rl_envmon_state
-    $oid_rlPhdUnitEnvParamMonitorAutoRecoveryEnable
-    $oid_rlPhdUnitEnvParamEntry
+    $radlan_default_oid_root
+    radlan_oids
 );
 
 $rl_envmon_state = {
@@ -47,7 +46,18 @@ $rl_envmon_state = {
     9 => 'readingFailed'
 };
 
-$oid_rlPhdUnitEnvParamMonitorAutoRecoveryEnable = '.1.3.6.1.4.1.89.53.15.1.15';
-$oid_rlPhdUnitEnvParamEntry = '.1.3.6.1.4.1.89.53.15.1';
+# Radlan (Marvell) devices publish their private MIB under enterprises.89.
+# OEM firmwares (e.g. HPE/Aruba Instant On switches) publish the same tree under another root.
+$radlan_default_oid_root = '.1.3.6.1.4.1.89';
+
+sub radlan_oids {
+    my (%options) = @_;
+
+    my $root = $options{oid_root} // $radlan_default_oid_root;
+    return {
+        rlPhdUnitEnvParamEntry    => $root . '.53.15.1',
+        rlEnvMonSupplyStatusEntry => $root . '.83.1.2.1'
+    };
+}
 
 1;

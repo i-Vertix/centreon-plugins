@@ -1,5 +1,5 @@
 #
-# Copyright 2024 Centreon (http://www.centreon.com/)
+# Copyright 2024-Present Centreon (http://www.centreon.com/)
 #
 # Centreon is a full-fledged industry-strength solution that meets
 # the needs in IT infrastructure and application monitoring for
@@ -22,46 +22,58 @@ package centreon::common::radlan::snmp::mode::components::psu;
 
 use strict;
 use warnings;
-use centreon::common::radlan::snmp::mode::components::resources qw(
-    $rl_envmon_state
-    $oid_rlPhdUnitEnvParamEntry
-);
+use centreon::common::radlan::snmp::mode::components::resources qw($rl_envmon_state);
 
-my $mapping_stack = {
-    rlPhdUnitEnvParamMainPSStatus      => { oid => '.1.3.6.1.4.1.89.53.15.1.2', map => $rl_envmon_state },
-    rlPhdUnitEnvParamRedundantPSStatus => { oid => '.1.3.6.1.4.1.89.53.15.1.3', map => $rl_envmon_state }
-};
+sub get_mapping_stack {
+    my ($self) = @_;
 
-my $mapping = {
-    rlEnvMonSupplyStatusDescr => { oid => '.1.3.6.1.4.1.89.83.1.2.1.2' },
-    rlEnvMonSupplyState => { oid => '.1.3.6.1.4.1.89.83.1.2.1.3', map => $rl_envmon_state }
-};
-my $oid_rlEnvMonSupplyStatusEntry = '.1.3.6.1.4.1.89.83.1.2.1';
+    my $oid_entry = $self->{radlan_oids}->{rlPhdUnitEnvParamEntry};
+    return {
+        rlPhdUnitEnvParamMainPSStatus      => { oid => $oid_entry . '.2', map => $rl_envmon_state },
+        rlPhdUnitEnvParamRedundantPSStatus => { oid => $oid_entry . '.3', map => $rl_envmon_state }
+    };
+}
+
+sub get_mapping {
+    my ($self) = @_;
+
+    my $oid_entry = $self->{radlan_oids}->{rlEnvMonSupplyStatusEntry};
+    return {
+        rlEnvMonSupplyStatusDescr => { oid => $oid_entry . '.2' },
+        rlEnvMonSupplyState       => { oid => $oid_entry . '.3', map => $rl_envmon_state }
+    };
+}
 
 sub load {
     my ($self) = @_;
 
+    my $mapping = get_mapping($self);
     push @{$self->{request}}, {
-        oid => $oid_rlEnvMonSupplyStatusEntry,
-        $mapping->{rlEnvMonSupplyStatusDescr}->{oid},
-        $mapping->{rlEnvMonSupplyState}->{oid}
+        oid => $self->{radlan_oids}->{rlEnvMonSupplyStatusEntry},
+        start => $mapping->{rlEnvMonSupplyStatusDescr}->{oid},
+        end => $mapping->{rlEnvMonSupplyState}->{oid}
     };
 }
 
 sub check_psu_stack {
     my ($self) = @_;
 
-    foreach my $oid ($self->{snmp}->oid_lex_sort(keys %{$self->{results}->{$oid_rlPhdUnitEnvParamEntry}})) {
+    my $oid_entry = $self->{radlan_oids}->{rlPhdUnitEnvParamEntry};
+    my $mapping_stack = get_mapping_stack($self);
+    foreach my $oid ($self->{snmp}->oid_lex_sort(keys %{$self->{results}->{$oid_entry}})) {
         next if ($oid !~ /^$mapping_stack->{rlPhdUnitEnvParamMainPSStatus}->{oid}\.(.*)$/);
         my $instance = $1;
-        my $result = $self->{snmp}->map_instance(mapping => $mapping_stack, results => $self->{results}->{$oid_rlPhdUnitEnvParamEntry}, instance => $instance);
+        my $result = $self->{snmp}->map_instance(mapping => $mapping_stack, results => $self->{results}->{$oid_entry}, instance => $instance);
 
         foreach (['rlPhdUnitEnvParamMainPSStatus', 'main.psu'], ['rlPhdUnitEnvParamRedundantPSStatus', 'redundant.psu']) {
+            next if (!defined($result->{$_->[0]}));
             my $instance2 = 'stack.' . $instance . '.' . $_->[1];
-            
+
             next if ($self->check_filter(section => 'psu', instance => $instance2));
-            next if ($result->{$_->[0]} =~ /notPresent/i &&  
-                $self->absent_problem(section => 'psu', instance => $instance2));
+            if ($result->{$_->[0]} =~ /notPresent/i) {
+                $self->absent_problem(section => 'psu', instance => $instance2, always_skip => 1);
+                next;
+            }
 
             $self->{components}->{psu}->{total}++;
             $self->{output}->output_add(
@@ -91,13 +103,15 @@ sub check_psu_stack {
 sub check_psu {
     my ($self) = @_;
 
-    foreach my $oid ($self->{snmp}->oid_lex_sort(keys %{$self->{results}->{$oid_rlEnvMonSupplyStatusEntry}})) {
+    my $oid_entry = $self->{radlan_oids}->{rlEnvMonSupplyStatusEntry};
+    my $mapping = get_mapping($self);
+    foreach my $oid ($self->{snmp}->oid_lex_sort(keys %{$self->{results}->{$oid_entry}})) {
         next if ($oid !~ /^$mapping->{rlEnvMonSupplyState}->{oid}\.(.*)$/);
         my $instance = $1;
-        my $result = $self->{snmp}->map_instance(mapping => $mapping, results => $self->{results}->{$oid_rlEnvMonSupplyStatusEntry}, instance => $instance);
+        my $result = $self->{snmp}->map_instance(mapping => $mapping, results => $self->{results}->{$oid_entry}, instance => $instance);
 
         next if ($self->check_filter(section => 'psu', instance => $instance));
-        if ($result->{rlEnvMonSupplyState} =~ /notPresent/i) {  
+        if ($result->{rlEnvMonSupplyState} =~ /notPresent/i) {
             $self->absent_problem(section => 'psu', instance => $instance);
             next;
         }

@@ -1,5 +1,5 @@
 #
-# Copyright 2024 Centreon (http://www.centreon.com/)
+# Copyright 2024-Present Centreon (http://www.centreon.com/)
 #
 # Centreon is a full-fledged industry-strength solution that meets
 # the needs in IT infrastructure and application monitoring for
@@ -22,22 +22,26 @@ package centreon::common::radlan::snmp::mode::components::temperature;
 
 use strict;
 use warnings;
-use centreon::common::radlan::snmp::mode::components::resources qw($oid_rlPhdUnitEnvParamEntry);
 
 my $map_entity_sensor = { 1 => 'ok', 2 => 'unavailable', 3 => 'nonoperational' };
 
-my $mapping = {
-    new => {
-        rlPhdUnitEnvParamTempSensorValue                  => { oid => '.1.3.6.1.4.1.89.53.15.1.10' },
-        rlPhdUnitEnvParamTempSensorStatus                 => { oid => '.1.3.6.1.4.1.89.53.15.1.11', map => $map_entity_sensor },
-        rlPhdUnitEnvParamTempSensorWarningThresholdValue  => { oid => '.1.3.6.1.4.1.89.53.15.1.12' },
-        rlPhdUnitEnvParamTempSensorCriticalThresholdValue => { oid => '.1.3.6.1.4.1.89.53.15.1.13' }
-    },
-    old => {
-        rlPhdUnitEnvParamTempSensorValue  => { oid => '.1.3.6.1.4.1.89.53.15.1.9' },
-        rlPhdUnitEnvParamTempSensorStatus => { oid => '.1.3.6.1.4.1.89.53.15.1.10', map => $map_entity_sensor },
-    }
-};
+sub get_mapping {
+    my ($self) = @_;
+
+    my $oid_entry = $self->{radlan_oids}->{rlPhdUnitEnvParamEntry};
+    return {
+        new => {
+            rlPhdUnitEnvParamTempSensorValue                  => { oid => $oid_entry . '.10' },
+            rlPhdUnitEnvParamTempSensorStatus                 => { oid => $oid_entry . '.11', map => $map_entity_sensor },
+            rlPhdUnitEnvParamTempSensorWarningThresholdValue  => { oid => $oid_entry . '.12' },
+            rlPhdUnitEnvParamTempSensorCriticalThresholdValue => { oid => $oid_entry . '.13' }
+        },
+        old => {
+            rlPhdUnitEnvParamTempSensorValue  => { oid => $oid_entry . '.9' },
+            rlPhdUnitEnvParamTempSensorStatus => { oid => $oid_entry . '.10', map => $map_entity_sensor }
+        }
+    };
+}
 
 sub load {}
 
@@ -48,12 +52,14 @@ sub check {
     $self->{components}->{temperature} = { name => 'temperatures', total => 0, skip => 0 };
     return if ($self->check_filter(section => 'temperature'));
 
-    foreach my $oid ($self->{snmp}->oid_lex_sort(keys %{$self->{results}->{$oid_rlPhdUnitEnvParamEntry}})) {
+    my $oid_entry = $self->{radlan_oids}->{rlPhdUnitEnvParamEntry};
+    my $mapping = get_mapping($self);
+    foreach my $oid ($self->{snmp}->oid_lex_sort(keys %{$self->{results}->{$oid_entry}})) {
         next if ($oid !~ /^$mapping->{new}->{rlPhdUnitEnvParamTempSensorValue}->{oid}\.(.*)$/);
         my $instance = $1;
         my $result = $self->{snmp}->map_instance(
             mapping => $self->{radlan_new} == 1 ? $mapping->{new} : $mapping->{old},
-            results => $self->{results}->{$oid_rlPhdUnitEnvParamEntry},
+            results => $self->{results}->{$oid_entry},
             instance => $instance
         );
 
@@ -83,6 +89,7 @@ sub check {
         }
 
         my ($exit2, $warn, $crit, $checked) = $self->get_severity_numeric(section => 'temperature', instance => $instance, value => $result->{rlPhdUnitEnvParamTempSensorValue});
+        # without user thresholds, use the thresholds configured on the device
         if ($checked == 0 && defined($result->{rlPhdUnitEnvParamTempSensorWarningThresholdValue})) {
             my $warn_th = ':' . $result->{rlPhdUnitEnvParamTempSensorWarningThresholdValue};
             my $crit_th = ':' . $result->{rlPhdUnitEnvParamTempSensorCriticalThresholdValue};
@@ -90,7 +97,7 @@ sub check {
             $self->{perfdata}->threshold_validate(label => 'critical-temperature-instance-' . $instance, value => $crit_th);
 
             $exit2 = $self->{perfdata}->threshold_check(
-                value => $result->{rlPhdUnitEnvParamTempSensorValue}, 
+                value => $result->{rlPhdUnitEnvParamTempSensorValue},
                 threshold => [
                     { label => 'critical-temperature-instance-' . $instance, exit_litteral => 'critical' },
                     { label => 'warning-temperature-instance-' . $instance, exit_litteral => 'warning' }
@@ -100,7 +107,7 @@ sub check {
             $crit = $self->{perfdata}->get_perfdata_for_output(label => 'critical-temperature-instance-' . $instance);
         }
 
-        if (!$self->{output}->is_status(value => $exit, compare => 'ok', litteral => 1)) {
+        if (!$self->{output}->is_status(value => $exit2, compare => 'ok', litteral => 1)) {
             $self->{output}->output_add(
                 severity => $exit2,
                 short_msg => sprintf(

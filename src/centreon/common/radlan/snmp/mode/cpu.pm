@@ -1,5 +1,5 @@
 #
-# Copyright 2024 Centreon (http://www.centreon.com/)
+# Copyright 2024-Present Centreon (http://www.centreon.com/)
 #
 # Centreon is a full-fledged industry-strength solution that meets
 # the needs in IT infrastructure and application monitoring for
@@ -24,12 +24,14 @@ use base qw(centreon::plugins::templates::counter);
 
 use strict;
 use warnings;
+use centreon::plugins::constants qw(:counters :values);
+use centreon::common::radlan::snmp::mode::components::resources qw($radlan_default_oid_root);
 
 sub set_counters {
     my ($self, %options) = @_;
 
     $self->{maps_counters_type} = [
-        { name => 'cpu', type => 0, cb_prefix_output => 'prefix_message_output', skipped_code => { -10 => 1 } }
+        { name => 'cpu', type => COUNTER_TYPE_GLOBAL, cb_prefix_output => 'prefix_message_output', skipped_code => { NO_VALUE() => 1 } }
     ];
 
     $self->{maps_counters}->{cpu} = [
@@ -74,6 +76,9 @@ sub new {
     my $self = $class->SUPER::new(package => __PACKAGE__, %options, force_new_perfdata => 1);
     bless $self, $class;
 
+    # oid_root can be set by the plugin (modes_options) for OEM firmwares
+    $self->{oid_root} = $options{oid_root} // $radlan_default_oid_root;
+
     $options{options}->add_options(arguments => {
     });
 
@@ -83,9 +88,9 @@ sub new {
 sub manage_selection {
     my ($self, %options) = @_;
 
-    my $oid_rlCpuUtilDuringLastSecond = '.1.3.6.1.4.1.89.1.7.0';
-    my $oid_rlCpuUtilDuringLastMinute = '.1.3.6.1.4.1.89.1.8.0';
-    my $oid_rlCpuUtilDuringLast5Minutes = '.1.3.6.1.4.1.89.1.9.0';
+    my $oid_rlCpuUtilDuringLastSecond = $self->{oid_root} . '.1.7.0';
+    my $oid_rlCpuUtilDuringLastMinute = $self->{oid_root} . '.1.8.0';
+    my $oid_rlCpuUtilDuringLast5Minutes = $self->{oid_root} . '.1.9.0';
     my $result = $options{snmp}->get_leef(
         oids => [$oid_rlCpuUtilDuringLastSecond, $oid_rlCpuUtilDuringLastMinute, $oid_rlCpuUtilDuringLast5Minutes],
         nothing_quit => 1
@@ -95,10 +100,8 @@ sub manage_selection {
         average_1s => $result->{$oid_rlCpuUtilDuringLastSecond},
         average_1m => $result->{$oid_rlCpuUtilDuringLastMinute},
         average_5m => $result->{$oid_rlCpuUtilDuringLast5Minutes}
-    }
+    };
 }
-
-
 
 1;
 
@@ -110,10 +113,29 @@ Check CPU usage.
 
 =over 8
 
-=item B<--warning-*> B<--critical-*>
+=item B<--warning-average-1s>
 
-Thresholds.
-Can be: 'average-1s' (%), 'average-1m' (%), 'average-5m' (%).
+Warning threshold for the CPU usage during the last second (%).
+
+=item B<--critical-average-1s>
+
+Critical threshold for the CPU usage during the last second (%).
+
+=item B<--warning-average-1m>
+
+Warning threshold for the CPU usage during the last minute (%).
+
+=item B<--critical-average-1m>
+
+Critical threshold for the CPU usage during the last minute (%).
+
+=item B<--warning-average-5m>
+
+Warning threshold for the CPU usage during the last 5 minutes (%).
+
+=item B<--critical-average-5m>
+
+Critical threshold for the CPU usage during the last 5 minutes (%).
 
 =back
 

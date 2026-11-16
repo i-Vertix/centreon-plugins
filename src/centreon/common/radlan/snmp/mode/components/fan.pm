@@ -1,5 +1,5 @@
 #
-# Copyright 2024 Centreon (http://www.centreon.com/)
+# Copyright 2024-Present Centreon (http://www.centreon.com/)
 #
 # Centreon is a full-fledged industry-strength solution that meets
 # the needs in IT infrastructure and application monitoring for
@@ -22,78 +22,86 @@ package centreon::common::radlan::snmp::mode::components::fan;
 
 use strict;
 use warnings;
-use centreon::common::radlan::snmp::mode::components::resources qw(
-    $rl_envmon_state
-    $oid_rlPhdUnitEnvParamMonitorAutoRecoveryEnable
-    $oid_rlPhdUnitEnvParamEntry
-);
+use centreon::common::radlan::snmp::mode::components::resources qw($rl_envmon_state);
 
-my $mapping_stack = {
-    new => {
-        rlPhdUnitEnvParamFan1Status => { oid => '.1.3.6.1.4.1.89.53.15.1.4', map => $rl_envmon_state },
-        rlPhdUnitEnvParamFan2Status => { oid => '.1.3.6.1.4.1.89.53.15.1.5', map => $rl_envmon_state },
-        rlPhdUnitEnvParamFan3Status => { oid => '.1.3.6.1.4.1.89.53.15.1.6', map => $rl_envmon_state },
-        rlPhdUnitEnvParamFan4Status => { oid => '.1.3.6.1.4.1.89.53.15.1.7', map => $rl_envmon_state },
-        rlPhdUnitEnvParamFan5Status => { oid => '.1.3.6.1.4.1.89.53.15.1.8', map => $rl_envmon_state },
-        rlPhdUnitEnvParamFan6Status => { oid => '.1.3.6.1.4.1.89.53.15.1.9', map => $rl_envmon_state }
-    },
-    old => {
-        rlPhdUnitEnvParamFan1Status => { oid => '.1.3.6.1.4.1.89.53.15.1.4', map => $rl_envmon_state },
-        rlPhdUnitEnvParamFan2Status => { oid => '.1.3.6.1.4.1.89.53.15.1.5', map => $rl_envmon_state },
-        rlPhdUnitEnvParamFan3Status => { oid => '.1.3.6.1.4.1.89.53.15.1.6', map => $rl_envmon_state },
-        rlPhdUnitEnvParamFan4Status => { oid => '.1.3.6.1.4.1.89.53.15.1.7', map => $rl_envmon_state },
-        rlPhdUnitEnvParamFan5Status => { oid => '.1.3.6.1.4.1.89.53.15.1.8', map => $rl_envmon_state }
-    }
-};
+# columns of rlPhdUnitEnvParamEntry:
+#   rlPhdUnitEnvParamFan1Status (4) .. rlPhdUnitEnvParamFan6Status (9)
+#   rlPhdUnitEnvParamFan1Speed (18) .. rlPhdUnitEnvParamFan6Speed (23), recent firmwares only
+my $column_fan1_status = 4;
+my $column_fan1_speed = 18;
 
-sub load {
-    my ($self) = @_;
-}
+sub load {}
 
 sub check_fan_stack {
     my ($self) = @_;
 
-    my $num_fans = 5;
-    $num_fans = 6 if ($self->{radlan_new} == 1);
+    my $oid_entry = $self->{radlan_oids}->{rlPhdUnitEnvParamEntry};
+    my $results = $self->{results}->{$oid_entry};
+    my $num_fans = $self->{radlan_new} == 1 ? 6 : 5;
 
-    foreach my $oid ($self->{snmp}->oid_lex_sort(keys %{$self->{results}->{$oid_rlPhdUnitEnvParamEntry}})) {
-        next if ($oid !~ /^$mapping_stack->{new}->{rlPhdUnitEnvParamFan1Status}->{oid}\.(.*)$/);
+    foreach my $oid ($self->{snmp}->oid_lex_sort(keys %$results)) {
+        next if ($oid !~ /^$oid_entry\.$column_fan1_status\.(.*)$/);
         my $instance = $1;
-        my $result = $self->{snmp}->map_instance(
-            mapping => $self->{radlan_new} == 1 ? $mapping_stack->{new} : $mapping_stack->{old},
-            results => $self->{results}->{$oid_rlPhdUnitEnvParamEntry},
-            instance => $instance
-        );
 
-        for (my $i = 1; $i <= $num_fans; $i++) {
+        for my $i (1..$num_fans) {
+            my $status = $results->{$oid_entry . '.' . ($column_fan1_status + $i - 1) . '.' . $instance};
+            next if (!defined($status));
+            $status = $rl_envmon_state->{$status} // 'unknown';
+
             my $instance2 = 'stack.' . $instance . '.fan.' . $i;
-            my $name = 'rlPhdUnitEnvParamFan' . $i . 'Status';
-
             next if ($self->check_filter(section => 'fan', instance => $instance2));
-            next if ($result->{$name} =~ /notPresent/i &&
-                $self->absent_problem(section => 'fan', instance => $instance2));
+            if ($status =~ /notPresent/i) {
+                $self->absent_problem(section => 'fan', instance => $instance2, always_skip => 1);
+                next;
+            }
+
+            my $speed = $self->{radlan_new} == 1 ? $results->{$oid_entry . '.' . ($column_fan1_speed + $i - 1) . '.' . $instance} : undef;
 
             $self->{components}->{fan}->{total}++;
             $self->{output}->output_add(
                 long_msg => sprintf(
-                    "fan '%s' status is '%s' [instance: %s]",
+                    "fan '%s' status is '%s' [instance: %s%s]",
                     $instance2,
-                    $result->{$name},
-                    $instance2
+                    $status,
+                    $instance2,
+                    defined($speed) ? ', speed: ' . $speed . ' rpm' : ''
                 )
             );
 
-            my $exit = $self->get_severity(label => 'default', section => 'fan', value => $result->{$name});
+            my $exit = $self->get_severity(label => 'default', section => 'fan', value => $status);
             if (!$self->{output}->is_status(value => $exit, compare => 'ok', litteral => 1)) {
                 $self->{output}->output_add(
                     severity => $exit,
                     short_msg => sprintf(
                         "Fan '%s' status is '%s'",
                         $instance2,
-                        $result->{$name}
+                        $status
                     )
                 );
             }
+
+            next if (!defined($speed));
+
+            my ($exit2, $warn, $crit) = $self->get_severity_numeric(section => 'fan', instance => $instance2, value => $speed);
+            if (!$self->{output}->is_status(value => $exit2, compare => 'ok', litteral => 1)) {
+                $self->{output}->output_add(
+                    severity => $exit2,
+                    short_msg => sprintf(
+                        "Fan '%s' speed is %s rpm",
+                        $instance2,
+                        $speed
+                    )
+                );
+            }
+            $self->{output}->perfdata_add(
+                nlabel => 'hardware.fan.speed.rpm',
+                unit => 'rpm',
+                instances => $instance2,
+                value => $speed,
+                warning => $warn,
+                critical => $crit,
+                min => 0
+            );
         }
     }
 }

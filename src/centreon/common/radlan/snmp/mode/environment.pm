@@ -1,5 +1,5 @@
 #
-# Copyright 2024 Centreon (http://www.centreon.com/)
+# Copyright 2024-Present Centreon (http://www.centreon.com/)
 #
 # Centreon is a full-fledged industry-strength solution that meets
 # the needs in IT infrastructure and application monitoring for
@@ -24,15 +24,12 @@ use base qw(centreon::plugins::templates::hardware);
 
 use strict;
 use warnings;
-use centreon::common::radlan::snmp::mode::components::resources qw(
-    $oid_rlPhdUnitEnvParamEntry
-    $oid_rlPhdUnitEnvParamMonitorAutoRecoveryEnable
-);
+use centreon::common::radlan::snmp::mode::components::resources qw(radlan_oids);
 
 sub set_system {
     my ($self, %options) = @_;
 
-    $self->{regexp_threshold_numeric_check_section_option} = '^temperature$';
+    $self->{regexp_threshold_numeric_check_section_option} = '^(temperature|fan|poe)$';
 
     $self->{cb_hook2} = 'snmp_execute';
 
@@ -49,27 +46,34 @@ sub set_system {
             ['ok', 'OK'],
             ['unavailable', 'OK'],
             ['nonoperational', 'CRITICAL'],
+        ],
+        poe => [
+            ['on', 'OK'],
+            ['off', 'OK'],
+            ['faulty', 'CRITICAL'],
         ]
     };
 
     $self->{components_path} = 'centreon::common::radlan::snmp::mode::components';
-    $self->{components_module} = ['psu', 'fan', 'temperature'];
+    $self->{components_module} = ['psu', 'fan', 'temperature', 'poe'];
 }
 
 sub snmp_execute {
     my ($self, %options) = @_;
 
+    my $oid_entry = $self->{radlan_oids}->{rlPhdUnitEnvParamEntry};
     $self->{snmp} = $options{snmp};
     push @{$self->{request}}, {
-        oid => $oid_rlPhdUnitEnvParamEntry,
-        start => '.1.3.6.1.4.1.89.53.15.1.2', # rlPhdUnitEnvParamMainPSStatus
-        end => $oid_rlPhdUnitEnvParamMonitorAutoRecoveryEnable
+        oid => $oid_entry,
+        start => $oid_entry . '.2', # rlPhdUnitEnvParamMainPSStatus
+        end => $oid_entry . '.23'   # rlPhdUnitEnvParamFan6Speed
     };
     $self->{results} = $self->{snmp}->get_multiple_table(oids => $self->{request});
 
+    # rlPhdUnitEnvParamMonitorAutoRecoveryEnable only exists with the new table layout
     $self->{radlan_new} = 0;
-    foreach (keys %{$self->{results}->{$oid_rlPhdUnitEnvParamEntry}}) {
-        if (/^$oid_rlPhdUnitEnvParamMonitorAutoRecoveryEnable\./) {
+    foreach (keys %{$self->{results}->{$oid_entry}}) {
+        if (/^$oid_entry\.15\./) {
             $self->{radlan_new} = 1;
             last;
         }
@@ -80,6 +84,9 @@ sub new {
     my ($class, %options) = @_;
     my $self = $class->SUPER::new(package => __PACKAGE__, %options, force_new_perfdata => 1);
     bless $self, $class;
+
+    # oid_root can be set by the plugin (modes_options) for OEM firmwares
+    $self->{radlan_oids} = radlan_oids(oid_root => $options{oid_root});
 
     $options{options}->add_options(arguments => {
     });
@@ -93,24 +100,24 @@ __END__
 
 =head1 MODE
 
-Check environment.
+Check environment (power supplies, fans, temperature and PoE power sources).
 
 =over 8
 
 =item B<--component>
 
-Which component to check (default: '.*').
-Can be: 'fan', 'psu', 'temperature'.
+Which component to check (default: C<.*>).
+Can be: C<fan>, C<psu>, C<temperature>, C<poe>.
 
 =item B<--filter>
 
-Exclude the items given as a comma-separated list (example: --filter=psu).
-You can also exclude items from specific instances: --filter=psu,0
+Exclude the items given as a comma-separated list (example: C<--filter=psu>).
+You can also exclude items from specific instances: C<--filter=psu,0>.
 
 =item B<--absent-problem>
 
-Return an error if an entity is not 'present' (default is skipping) (comma separated list)
-Can be specific or global: --absent-problem=fan#2#
+Return an error if an entity is not present (default is skipping). Comma-separated list.
+Can be specific or global: C<--absent-problem=fan#2#>.
 
 =item B<--no-component>
 
@@ -119,27 +126,52 @@ Define the expected status if no components are found (default: critical).
 =item B<--threshold-overload>
 
 Use this option to override the status returned by the plugin when the status label matches a regular expression (syntax: section,[instance,]status,regexp).
-Example: --threshold-overload='fan,CRITICAL,^(?!(normal)$)'
+Example: C<--threshold-overload='fan,CRITICAL,^(?!(normal)$)'>.
 
 =item B<--warning>
 
-Set warning threshold (syntax: type,regexp,threshold)
-Example: --warning='temperature,.*,30'
+Set warning threshold for C<temperature> (degree centigrade), C<fan> (rpm) and C<poe> (consumption in W) (syntax: type,regexp,threshold).
+Example: C<--warning='temperature,.*,30'>.
+Without a C<temperature> threshold, the thresholds configured on the device are used when available.
+Without a C<poe> threshold, the usage threshold configured on the device is used as warning threshold.
 
 =item B<--critical>
 
-Set critical threshold (syntax: type,regexp,threshold)
-Example: --critical='temperature,.*,40'
+Set critical threshold for C<temperature> (degree centigrade), C<fan> (rpm) and C<poe> (consumption in W) (syntax: type,regexp,threshold).
+Example: C<--critical='fan,.*,1000:'>.
 
-=item B<--warning-count-*>
+=item B<--warning-count-fan>
 
-Define the warning threshold for the number of components of one type (replace '*' with the component type).
+Define the warning threshold for the number of fans.
 
-=item B<--critical-count-*>
+=item B<--critical-count-fan>
 
-Define the critical threshold for the number of components of one type (replace '*' with the component type).
+Define the critical threshold for the number of fans.
+
+=item B<--warning-count-psu>
+
+Define the warning threshold for the number of power supplies.
+
+=item B<--critical-count-psu>
+
+Define the critical threshold for the number of power supplies.
+
+=item B<--warning-count-temperature>
+
+Define the warning threshold for the number of temperature sensors.
+
+=item B<--critical-count-temperature>
+
+Define the critical threshold for the number of temperature sensors.
+
+=item B<--warning-count-poe>
+
+Define the warning threshold for the number of PoE power sources.
+
+=item B<--critical-count-poe>
+
+Define the critical threshold for the number of PoE power sources.
 
 =back
 
 =cut
-    
