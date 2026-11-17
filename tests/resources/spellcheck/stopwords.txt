@@ -302,6 +302,7 @@ PKCS1
 Plink
 PLINK
 Podman
+PoE
 Postgres
 powershell
 powershell.exe
