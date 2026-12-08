@@ -85,7 +85,7 @@ sub new {
     bless $self, $class;
     
     $options{options}->add_options(arguments => {
-        "site-id:s"   => { name => 'site_id',   default => '' },
+        "site-id:s"   => { name => 'site_id',   not_empty => 1 },
         "timeframe:s" => { name => 'timeframe', default => '86400' }
     });
    
@@ -97,11 +97,6 @@ sub check_options {
     $self->SUPER::check_options(%options);
 
     $self->{$_} = $self->{option_results}->{$_} foreach qw/site_id timeframe/;
-
-    if ($self->{site_id} eq '') {
-        $self->{output}->add_option_msg(short_msg => "Need to specify --site-id option.");
-        $self->{output}->option_exit();
-    }   
 }
 
 sub manage_selection {
@@ -156,35 +151,35 @@ so you won't see anything with a granularity lower than 24 hours.
 
 =item B<--warning-performance-score>
 
-Warning threshold for performance score.
+Warning threshold for performance score (from 0 to 100).
 
 =item B<--critical-performance-score>
 
-Critical threshold for performance score.
+Critical threshold for performance score (from 0 to 100).
 
 =item B<--warning-digital-sobriety-score>
 
-Warning threshold for digital sobriety score.
+Warning threshold for digital sobriety score (from 0 to 100).
 
 =item B<--critical-digital-sobriety-score>
 
-Critical threshold for digital sobriety score.
+Critical threshold for digital sobriety score (from 0 to 100).
 
 =item B<--warning-eco-design-score>
 
-Warning threshold for C<eco design> score.
+Warning threshold for C<eco design> score (from 0 to 100).
 
 =item B<--critical-eco-design-score>
 
-Critical threshold for C<eco design> score.
+Critical threshold for C<eco design> score (from 0 to 100).
 
 =item B<--warning-carbon-footprint>
 
-Warning threshold for carbon footprint.
+Warning threshold for carbon footprint per click (in g).
 
 =item B<--critical-carbon-footprint>
 
-Critical threshold for carbon footprint.
+Critical threshold for carbon footprint per click (in g).
 
 =back
 

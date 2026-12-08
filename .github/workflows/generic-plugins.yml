@@ -36,20 +36,59 @@ jobs:
     with:
       version_file: rust-plugins/Cargo.toml
 
-  build:
+  lint:
     needs: [get-environment]
     if: |
       needs.get-environment.outputs.skip_workflow == 'false' &&
       needs.get-environment.outputs.stability != 'stable' &&
       ! cancelled()
+    runs-on: ubuntu-26.04
+
+    name: "Lint the generic plugins"
+
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The checks are defined once, in rust-plugins/scripts/check.sh, shared with the pre-commit
+      # hook. The stable toolchain and its components are read from rust-plugins/rust-toolchain.toml,
+      # and the nightly used for the formatting only from rust-plugins/rustfmt-toolchain.txt.
+      - name: Install pinned toolchains
+        run: |
+          cd rust-plugins
+          rustup set profile minimal
+          rustup toolchain install
+          rustup toolchain install "$(< rustfmt-toolchain.txt)" --component rustfmt
+        shell: bash
+
+      # Fail fast when Cargo.lock does not match Cargo.toml, before any longer step.
+      - name: Check Cargo.lock is up to date
+        run: rust-plugins/scripts/check.sh lock
+        shell: bash
+
+      - name: Check formatting
+        run: rust-plugins/scripts/check.sh fmt
+        shell: bash
+
+      - name: Clippy
+        run: rust-plugins/scripts/check.sh clippy
+        shell: bash
+
+  build:
+    needs: [get-environment, lint]
+    if: |
+      needs.get-environment.outputs.skip_workflow == 'false' &&
+      needs.get-environment.outputs.stability != 'stable' &&
+      needs.lint.result == 'success' &&
+      ! cancelled()
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-24.04
+          - runner: ubuntu-26.04
             arch: amd64
             target: x86_64-unknown-linux-musl
-          - runner: ubuntu-24.04-arm
+          - runner: ubuntu-26.04-arm
             arch: arm64
             target: aarch64-unknown-linux-musl
     runs-on: ${{ matrix.runner }}
@@ -61,14 +100,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Unit tests
-        run: |
-          cd rust-plugins
-          cargo test
+        run: rust-plugins/scripts/check.sh test
         shell: bash
 
       # The binary is built once per architecture and packaged for every supported distribution,
       # so it must not depend on the glibc of the runner: the oldest distribution we ship to (el8)
-      # provides glibc 2.28 while ubuntu-24.04 provides 2.39, and glibc offers no forward
+      # provides glibc 2.28 while the runner provides a much newer one, and glibc offers no forward
       # compatibility. Linking statically against musl removes the dependency on the system libc
       # entirely.
       # Each architecture is built natively rather than cross-compiled, because the default linker
@@ -104,7 +141,7 @@ jobs:
       # Add to your PR the label upload-artifacts to get the binaries as artifacts
       - if: ${{ contains(github.event.pull_request.labels.*.name, 'upload-artifacts') }}
         name: Upload binary artifacts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: binaries-${{ matrix.arch }}
           path: rust-plugins/target/release/centreon-plugin-rust-snmp
@@ -116,7 +153,7 @@ jobs:
       needs.get-environment.outputs.skip_workflow == 'false' &&
       needs.get-environment.outputs.stability != 'stable' &&
       ! cancelled()
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
@@ -202,11 +239,10 @@ jobs:
           fail-on-cache-miss: true
 
       - name: Build package
-        uses: ./.github/actions/package-nfpm
+        uses: centreon/github-actions/packaging/nfpm@packaging/v1
         with:
           nfpm_file_pattern: "rust-plugins/packaging/centreon-generic-plugins.yaml"
           distrib: ${{ matrix.distrib }}
-          package_extension: ${{ matrix.package_extension }}
           version: ${{ needs.get-environment.outputs.version }}
           release: 1
           arch: ${{ matrix.arch }}
@@ -215,7 +251,7 @@ jobs:
           rpm_gpg_key: ${{ secrets.RPM_GPG_SIGNING_KEY }}
           rpm_gpg_signing_key_id: ${{ secrets.RPM_GPG_SIGNING_KEY_ID }}
           rpm_gpg_signing_passphrase: ${{ secrets.RPM_GPG_SIGNING_PASSPHRASE }}
-          stability: ${{ needs.get-environment.outputs.stability }}
+          upload_artifacts: ${{ contains(github.event.pull_request.labels.*.name, 'upload-artifacts') }}
 
       # The architecture must be part of the key: two rows of the matrix share the same
       # distribution, and the cache silently keeps the first write on an existing key, which
@@ -236,9 +272,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-24.04
+          - runner: ubuntu-26.04
             arch: amd64
-          - runner: ubuntu-24.04-arm
+          - runner: ubuntu-26.04-arm
             arch: arm64
     runs-on: ${{ matrix.runner }}
 
@@ -277,7 +313,7 @@ jobs:
 
       - name: Upload logs as artifacts if tests failed
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-generic-plugins-log-${{ matrix.arch }}
           path: /tmp/robot-tests
@@ -299,7 +335,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # package-delivery-pulp takes no arch input: each row simply restores the cache holding
+        # the package-delivery action takes no arch input: each row simply restores the cache holding
         # its own architecture and uploads it.
         include:
           - distrib: el8
@@ -344,7 +380,7 @@ jobs:
       - name: Deliver packages on Pulp
         if: ${{ contains(fromJson('["testing", "unstable"]'), needs.get-environment.outputs.stability) }}
         id: deliver_pulp
-        uses: ./.github/actions/package-delivery-pulp
+        uses: centreon/github-actions/pulp/package-delivery@pulp/v1
         with:
           module_name: generic-plugins
           repository_name: plugins
@@ -361,7 +397,7 @@ jobs:
       - name: Promote packages on Pulp
         if: ${{ needs.get-environment.outputs.stability == 'stable' && needs.get-environment.outputs.release_type != '' }}
         id: promote_pulp
-        uses: ./.github/actions/promote-to-stable-pulp
+        uses: centreon/github-actions/pulp/promote-to-stable@pulp/v1
         with:
           module_name: generic-plugins
           repository_name: plugins
